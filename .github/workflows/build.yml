@@ -1,0 +1,59 @@
+# ==============================================================================
+#  z2roN_Sync (폴더 동기화) 자동 빌드 - .NET 설치가 안 되는 PC 를 위한 "미리 만든 설치본"
+# ==============================================================================
+#  1) 이 프로젝트 전체(.github 폴더 포함)를 GitHub 저장소에 올립니다.
+#  2) Actions > "z2roN_Sync 빌드" > Run workflow  (main 에 올리면 자동 실행)
+#  3) 끝나면 저장소 오른쪽 [Releases] 의 z2roN_Sync-windows-v버전.zip 을 내려받아 "압축 풀기" 후
+#     그 폴더의 Install.bat 을 실행하면 됩니다. (.NET·인터넷 필요 없음, 다른 PC 에도 그대로 복사해서 설치)
+#  실패하면 빨간 X 단계의 마지막 로그를 복사해서 알려주세요.
+# ==============================================================================
+name: z2roN_Sync 빌드
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: 빌드 (단일 exe + wwwroot)
+        run: dotnet publish z2roN_Sync.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
+      - name: 버전 읽기
+        id: ver
+        shell: bash
+        run: echo "v=$(grep -oP '(?<=<Version>)[^<]+' z2roN_Sync.csproj)" >> "$GITHUB_OUTPUT"
+      - name: 묶기 + 압축 검사
+        shell: bash
+        run: |
+          V="${{ steps.ver.outputs.v }}"
+          mkdir pack
+          cp -r out/* pack/
+          cp Install.bat Install.ps1 Run.bat pack/
+          cp README.md pack/README.txt
+          7z a -tzip "z2roN_Sync-windows-v$V.zip" ./pack/*
+          7z t "z2roN_Sync-windows-v$V.zip"
+          sha256sum "z2roN_Sync-windows-v$V.zip" | tee "z2roN_Sync-sha256-v$V.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: z2roN_Sync-windows-v${{ steps.ver.outputs.v }}
+          path: |
+            z2roN_Sync-windows-v${{ steps.ver.outputs.v }}.zip
+            z2roN_Sync-sha256-v${{ steps.ver.outputs.v }}.txt
+          compression-level: 0
+      - name: 릴리스로도 올리기 (직접 다운로드용)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ steps.ver.outputs.v }}"
+          gh release create "sync-v$V" "z2roN_Sync-windows-v$V.zip" "z2roN_Sync-sha256-v$V.txt" --title "z2roN_Sync v$V" --notes "z2roN_Sync v$V 자동 빌드" \
+            || gh release upload "sync-v$V" "z2roN_Sync-windows-v$V.zip" "z2roN_Sync-sha256-v$V.txt" --clobber
